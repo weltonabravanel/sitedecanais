@@ -55,72 +55,73 @@ function buildCandidateUrls(channel) {
   return [...new Set(candidates)];
 }
 
-function isHttpProtocol(url) {
-  return typeof url === 'string' && /^http:\/\//i.test(url.trim());
-}
-
-function isHlsOrM3u8(url, sourceType) {
-  return sourceType === 'hls' || /\.m3u8($|\?)/i.test(url || '');
-}
-
-function buildExternalHlsPlayerUrl(streamUrl, channel) {
-  const basePlayer =
-    channel?.externalPlayerUrl ||
-    import.meta.env?.VITE_HLS_PLAYER_URL ||
-    'https://hlsjs.video-dev.org/demo/?src=';
-
-  if (basePlayer.includes('{url}')) {
-    return basePlayer.replace('{url}', encodeURIComponent(streamUrl));
-  }
-  if (basePlayer.includes('?')) {
-    return `${basePlayer}${encodeURIComponent(streamUrl)}`;
-  }
-  return `${basePlayer}?url=${encodeURIComponent(streamUrl)}`;
-}
-
 function isMixedContent(url) {
   if (typeof window === 'undefined' || !url) return false;
-  return window.location.protocol === 'https:' && isHttpProtocol(url);
+  return window.location.protocol === 'https:' && /^http:\/\//i.test(url);
+}
+
+function toHttpUrl(url) {
+  if (!url) return '';
+  if (/^https:\/\//i.test(url)) return url.replace(/^https:\/\//i, 'http://');
+  if (/^\/\//.test(url)) return `http:${url}`;
+  return url;
+}
+
+function openHttpPopup(channel, targetUrl) {
+  if (typeof window === 'undefined') return false;
+
+  const popupBase = channel?.popupUrl || import.meta.env?.VITE_HTTP_POPUP_PLAYER_URL || '';
+  const safeUrl = toHttpUrl(targetUrl || channel?.url || '');
+  if (!safeUrl) return false;
+
+  const finalUrl = popupBase
+    ? `${toHttpUrl(popupBase)}?url=${encodeURIComponent(safeUrl)}&name=${encodeURIComponent(channel?.name || 'Player')}`
+    : safeUrl;
+
+  const width = 960;
+  const height = 540;
+  const left = Math.max(0, Math.round((window.screen.width - width) / 2));
+  const top = Math.max(0, Math.round((window.screen.height - height) / 2));
+
+  const win = window.open(
+    finalUrl,
+    `brasilplay_popup_${channel?.id || 'player'}`,
+    `width=${width},height=${height},left=${left},top=${top},resizable=yes,scrollbars=no,toolbar=no,menubar=no,location=no,status=no`
+  );
+
+  if (win) {
+    win.focus();
+    return true;
+  }
+  return false;
 }
 
 export default function UniversalPlayer({ channel }) {
   const videoRef = useRef(null);
   const hlsRef = useRef(null);
-  const lastAutoOpenedRef = useRef('');
-
+  const autoPopupDoneRef = useRef({});
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
-  const [popupBlocked, setPopupBlocked] = useState(false);
   const [isPlaying, setIsPlaying] = useState(true);
   const [isMuted, setIsMuted] = useState(false);
   const [retryKey, setRetryKey] = useState(0);
   const [candidateIndex, setCandidateIndex] = useState(0);
   const [renderMode, setRenderMode] = useState('auto'); // 'auto' | 'native' | 'iframe'
   const [viewers, setViewers] = useState(() => getViewerBounds(channel).initial);
+  const [popupBlocked, setPopupBlocked] = useState(false);
 
   const sourceType = channel ? (channel.type || detectSourceType(channel.url)) : 'unknown';
   const isEmbed = ['youtube', 'vimeo', 'twitch', 'iframe'].includes(sourceType) || renderMode === 'iframe';
   const candidates = buildCandidateUrls(channel);
   const activeUrl = candidates[candidateIndex] || channel?.url || '';
 
-  const shouldRedirectHttpHls =
-    Boolean(channel?.url) &&
-    isHttpProtocol(channel.url) &&
-    isHlsOrM3u8(channel.url, sourceType);
+  const triggerAutoPopup = (reasonUrl) => {
+    const channelKey = `${channel?.id || ''}-${channel?.url || ''}`;
+    if (autoPopupDoneRef.current[channelKey]) return;
+    autoPopupDoneRef.current[channelKey] = true;
 
-  const externalPlayerUrl = shouldRedirectHttpHls
-    ? buildExternalHlsPlayerUrl(channel.url, channel)
-    : '';
-
-  const openInExternalPlayer = (targetUrl = externalPlayerUrl) => {
-    if (!targetUrl || typeof window === 'undefined') return null;
-    const win = window.open(targetUrl, '_blank', 'noopener,noreferrer');
-    if (!win) {
-      setPopupBlocked(true);
-    } else {
-      setPopupBlocked(false);
-    }
-    return win;
+    const opened = openHttpPopup(channel, reasonUrl || activeUrl || channel?.url);
+    setPopupBlocked(!opened);
   };
 
   useEffect(() => {
@@ -128,18 +129,6 @@ export default function UniversalPlayer({ channel }) {
     setRenderMode('auto');
     setPopupBlocked(false);
   }, [channel?.id, channel?.url]);
-
-  // Abre automaticamente em outro player M3U8/HLS em nova janela quando o protocolo for http://
-  useEffect(() => {
-    if (!shouldRedirectHttpHls || !externalPlayerUrl) return;
-
-    const launchKey = `${channel?.id || ''}|${channel.url}|${externalPlayerUrl}`;
-    if (lastAutoOpenedRef.current === launchKey) return;
-    lastAutoOpenedRef.current = launchKey;
-
-    setLoading(false);
-    openInExternalPlayer(externalPlayerUrl);
-  }, [shouldRedirectHttpHls, externalPlayerUrl, channel?.id, channel?.url]);
 
   useEffect(() => {
     if (!channel) return;
@@ -160,7 +149,7 @@ export default function UniversalPlayer({ channel }) {
   }, [channel]);
 
   useEffect(() => {
-    if (!channel || !activeUrl || shouldRedirectHttpHls) return;
+    if (!channel || !activeUrl) return;
     setError(null);
     setLoading(true);
 
@@ -188,11 +177,13 @@ export default function UniversalPlayer({ channel }) {
       }
       setError(message);
       setLoading(false);
+      triggerAutoPopup(channel.url);
     };
 
     const mixed = isMixedContent(activeUrl);
     const shouldTryHls =
-      renderMode !== 'native' && isHlsOrM3u8(activeUrl, sourceType);
+      renderMode !== 'native' &&
+      (sourceType === 'hls' || /\.m3u8($|\?)/i.test(activeUrl));
 
     if (shouldTryHls && Hls.isSupported()) {
       const hls = new Hls({
@@ -227,8 +218,8 @@ export default function UniversalPlayer({ channel }) {
         hlsRef.current = null;
         advanceOrFail(
           mixed
-            ? 'Bloqueio de Mixed Content (stream HTTP em página HTTPS) ou CORS. Abra o player em http:// ou use um proxy.'
-            : 'Falha de rede/CORS ao carregar o stream HLS.'
+            ? 'Bloqueio de Mixed Content (stream HTTP em página HTTPS) ou CORS. Abrindo player em pop-up http://.'
+            : 'Falha de rede/CORS ao carregar o stream HLS. Abrindo player em pop-up http://.'
         );
       });
     } else if (shouldTryHls && video.canPlayType('application/vnd.apple.mpegurl')) {
@@ -238,7 +229,7 @@ export default function UniversalPlayer({ channel }) {
         setLoading(false);
         video.play().catch(() => {});
       };
-      video.onerror = () => advanceOrFail('Falha ao reproduzir HLS nativo.');
+      video.onerror = () => advanceOrFail('Falha ao reproduzir HLS nativo. Abrindo player em pop-up http://.');
     } else {
       video.removeAttribute('crossorigin');
       video.src = activeUrl;
@@ -249,7 +240,7 @@ export default function UniversalPlayer({ channel }) {
       video.onerror = () => {
         advanceOrFail(
           mixed
-            ? 'Stream HTTP bloqueado por Mixed Content no HTTPS. Teste em protocolo http:// ou via proxy.'
+            ? 'Stream HTTP bloqueado por Mixed Content no HTTPS. Abrindo player em pop-up http://.'
             : 'Formato não suportado, bloqueado por CORS ou link indisponível.'
         );
       };
@@ -261,7 +252,7 @@ export default function UniversalPlayer({ channel }) {
         hlsRef.current = null;
       }
     };
-  }, [channel, activeUrl, candidateIndex, renderMode, sourceType, isEmbed, retryKey, shouldRedirectHttpHls]);
+  }, [channel, activeUrl, candidateIndex, renderMode, sourceType, isEmbed, retryKey]);
 
   const togglePlay = () => {
     const v = videoRef.current;
@@ -307,6 +298,11 @@ export default function UniversalPlayer({ channel }) {
         referrerPolicy="no-referrer-when-downgrade"
         allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; fullscreen"
         allowFullScreen
+        onError={() => {
+          setError('Não foi possível abrir o vídeo no player incorporado. Abrindo pop-up em http://.');
+          setLoading(false);
+          triggerAutoPopup(channel.url);
+        }}
       />
     );
   };
@@ -339,41 +335,23 @@ export default function UniversalPlayer({ channel }) {
           {channel.quality || 'HD'}
         </span>
         <span className="hidden sm:inline-block px-2.5 py-1 rounded-full bg-black/65 backdrop-blur-md border border-white/15 text-slate-200 text-xs font-medium uppercase">
-          {shouldRedirectHttpHls ? 'external-hls' : renderMode === 'iframe' ? 'iframe' : sourceType}
+          {renderMode === 'iframe' ? 'iframe' : sourceType}
         </span>
       </div>
 
-      {shouldRedirectHttpHls ? (
-        <div className="w-full h-full flex flex-col items-center justify-center bg-[#080B11] p-6 text-center">
-          <ExternalLink className="w-12 h-12 text-brand-green mb-3" />
-          <h4 className="text-lg font-bold text-white mb-1">
-            Stream HTTP aberto em player externo
-          </h4>
-          <p className="text-sm text-slate-400 max-w-md mb-5">
-            {popupBlocked
-              ? 'O navegador bloqueou a abertura automática da nova janela. Clique abaixo para abrir no player M3U8/HLS.'
-              : `O sinal de ${channel.name} foi enviado para uma nova janela em outro player M3U8/HLS.`}
-          </p>
-          <div className="flex flex-wrap items-center justify-center gap-3">
-            <button
-              type="button"
-              onClick={() => openInExternalPlayer(externalPlayerUrl)}
-              className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-brand-green text-black font-bold text-sm hover:brightness-110 transition"
-            >
-              <ExternalLink className="w-4 h-4" />
-              Abrir em Player Externo
-            </button>
-            <a
-              href={channel.url}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-white/10 text-white font-medium text-sm hover:bg-white/20 transition"
-            >
-              Link M3U8 Direto
-            </a>
-          </div>
-        </div>
-      ) : isEmbed ? (
+      {/* Botão rápido para abrir em pop-up http:// caso o YouTube/HLS fique tela preta */}
+      {!error && (
+        <button
+          onClick={() => openHttpPopup(channel, channel.url)}
+          className="absolute top-4 right-4 z-20 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-black/75 hover:bg-brand-green hover:text-black backdrop-blur-md border border-white/15 text-white text-xs font-semibold transition"
+          title=" Abrir canal em pop-up http://"
+        >
+          <ExternalLink className="w-3.5 h-3.5" />
+          <span className="hidden sm:inline">Abrir canal em pop-up http</span>
+        </button>
+      )}
+
+      {isEmbed ? (
         renderEmbed()
       ) : (
         <video
@@ -387,23 +365,37 @@ export default function UniversalPlayer({ channel }) {
         />
       )}
 
-      {!shouldRedirectHttpHls && loading && !error && (
+      {loading && !error && (
         <div className="absolute inset-0 z-10 flex flex-col items-center justify-center bg-black/70 backdrop-blur-sm">
           <Loader2 className="w-10 h-10 text-brand-green animate-spin mb-3" />
           <p className="text-sm font-medium text-slate-200">Conectando ao sinal de {channel.name}...</p>
         </div>
       )}
 
-      {!shouldRedirectHttpHls && error && (
+      {error && (
         <div className="absolute inset-0 z-20 flex flex-col items-center justify-center bg-[#080B11]/95 p-6 text-center">
           <AlertCircle className="w-12 h-12 text-amber-400 mb-3" />
           <h4 className="text-lg font-bold text-white mb-1">Sinal temporariamente indisponível</h4>
-          <p className="text-sm text-slate-400 max-w-md mb-5">{error}</p>
-          <div className="flex flex-wrap items-center justify-center gap-3">
+          <p className="text-sm text-slate-400 max-w-md mb-2">{error}</p>
+          {popupBlocked && (
+            <p className="text-xs text-amber-300 mb-4">
+              Seu navegador bloqueou a abertura automática do pop-up. Clique no botão abaixo para abrir em http://.
+            </p>
+          )}
+          <div className="flex flex-wrap items-center justify-center gap-3 mt-2">
+            <button
+              onClick={() => openHttpPopup(channel, channel.url)}
+              className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-amber-400 text-black font-bold text-sm hover:brightness-110 transition"
+            >
+              <ExternalLink className="w-4 h-4" />
+              Abrir Player Pop-up (http://)
+            </button>
             <button
               onClick={() => {
                 setCandidateIndex(0);
                 setRenderMode('auto');
+                setPopupBlocked(false);
+                autoPopupDoneRef.current[`${channel?.id || ''}-${channel?.url || ''}`] = false;
                 setRetryKey((k) => k + 1);
               }}
               className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-brand-green text-black font-bold text-sm hover:brightness-110 transition"
@@ -411,20 +403,11 @@ export default function UniversalPlayer({ channel }) {
               <RefreshCw className="w-4 h-4" />
               Tentar Novamente
             </button>
-            <a
-              href={channel.url}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-white/10 text-white font-medium text-sm hover:bg-white/20 transition"
-            >
-              <ExternalLink className="w-4 h-4" />
-              Abrir Link Direto
-            </a>
           </div>
         </div>
       )}
 
-      {!shouldRedirectHttpHls && !isEmbed && !error && (
+      {!isEmbed && !error && (
         <div className="absolute bottom-0 inset-x-0 z-20 bg-gradient-to-t from-black/90 via-black/40 to-transparent px-4 py-3.5 flex items-center justify-between opacity-0 group-hover:opacity-100 transition-opacity duration-300">
           <div className="flex items-center gap-3">
             <button
