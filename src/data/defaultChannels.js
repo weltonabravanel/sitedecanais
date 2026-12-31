@@ -1,5 +1,67 @@
 export const DEFAULT_CHANNELS = [
   
+
+
+
+
+
+  
+  {
+    "id": "ch-telecine-action-1080p",
+    "name": "Telecine Action (1080p)",
+    "category": "Variedades",
+    "country": "BR",
+    "quality": "FHD",
+    "logo": "https://i.imgur.com/BHYWG0h.png",
+    "url": "http://46.151.196.223:14326?checkedby:iptvcat.net",
+    "type": "hls",
+    "description": "Transmissão ao vivo de Telecine Action (1080p)."
+  },
+  {
+    "id": "ch-telecine-cult",
+    "name": "Telecine Cult",
+    "category": "Variedades",
+    "country": "BR",
+    "quality": "HD",
+    "logo": "https://i.imgur.com/6GuHXnr.png",
+    "url": "http://45.185.15.154:9080/stream/64/index.m3u8?checkedby:iptvcat.net",
+    "type": "hls",
+    "description": "Transmissão ao vivo de Telecine Cult."
+  },
+  {
+    "id": "ch-telecine-fun",
+    "name": "Telecine Fun",
+    "category": "Variedades",
+    "country": "BR",
+    "quality": "HD",
+    "logo": "",
+    "url": "http://45.185.15.154:9080/stream/63/index.m3u8?checkedby:iptvcat.net",
+    "type": "hls",
+    "description": "Transmissão ao vivo de Telecine Fun."
+  },
+  {
+    "id": "ch-telecine-premium",
+    "name": "Telecine Premium",
+    "category": "Variedades",
+    "country": "BR",
+    "quality": "HD",
+    "logo": "",
+    "url": "http://45.185.15.154:9080/stream/28/index.m3u8?checkedby:iptvcat.net",
+    "type": "hls",
+    "description": "Transmissão ao vivo de Telecine Premium."
+  },
+  {
+    "id": "ch-telecine-touch",
+    "name": "Telecine Touch",
+    "category": "Variedades",
+    "country": "BR",
+    "quality": "HD",
+    "logo": "",
+    "url": "http://45.185.15.154:9080/stream/29/index.m3u8?checkedby:iptvcat.net",
+    "type": "hls",
+    "description": "Transmissão ao vivo de Telecine Touch."
+  },
+
   {
     "id": "ch-rede-boas-novas-net-manaus-br",
     "name": "Boas Novas Manaus",
