@@ -17215,8 +17215,8 @@ export const DEFAULT_CHANNELS = [
     "description": "Transmissão ao vivo de Telecine Action (1080p)."
   },
   {
-    "id": "ch-like-gecko-chrome-156-0-0-0-safari-537-36-group-title-movies-telecine-cult",
-    "name": "like Gecko) Chrome/156.0.0.0 Safari/537.36\" group-title=\"Movies\" - Telecine Cult",
+    "id": "telecine-cult",
+    "name": "Telecine Cult",
     "category": "Movies",
     "country": "BR",
     "quality": "HD",
@@ -17226,8 +17226,8 @@ export const DEFAULT_CHANNELS = [
     "description": "Transmissão ao vivo de like Gecko) Chrome/156.0.0.0 Safari/537.36\" group-title=\"Movies\" - Telecine Cult."
   },
   {
-    "id": "ch-like-gecko-chrome-156-0-0-0-safari-537-36-group-title-movies-telecine-fun",
-    "name": "like Gecko) Chrome/156.0.0.0 Safari/537.36\" group-title=\"Movies\" - Telecine Fun",
+    "id": "telecine-fun",
+    "name": "Telecine Fun",
     "category": "Movies",
     "country": "BR",
     "quality": "HD",
@@ -17237,8 +17237,8 @@ export const DEFAULT_CHANNELS = [
     "description": "Transmissão ao vivo de like Gecko) Chrome/156.0.0.0 Safari/537.36\" group-title=\"Movies\" - Telecine Fun."
   },
   {
-    "id": "ch-like-gecko-chrome-156-0-0-0-safari-537-36-group-title-movies-telecine-premium",
-    "name": "like Gecko) Chrome/156.0.0.0 Safari/537.36\" group-title=\"Movies\" - Telecine Premium",
+    "id": "telecine-premium",
+    "name": "Telecine Premium",
     "category": "Movies",
     "country": "BR",
     "quality": "HD",
@@ -17248,8 +17248,8 @@ export const DEFAULT_CHANNELS = [
     "description": "Transmissão ao vivo de like Gecko) Chrome/156.0.0.0 Safari/537.36\" group-title=\"Movies\" - Telecine Premium."
   },
   {
-    "id": "ch-like-gecko-chrome-156-0-0-0-safari-537-36-group-title-movies-telecine-touch",
-    "name": "like Gecko) Chrome/156.0.0.0 Safari/537.36\" group-title=\"Movies\" - Telecine Touch",
+    "id": "telecine-touch",
+    "name": " Telecine Touch",
     "category": "Movies",
     "country": "BR",
     "quality": "HD",
