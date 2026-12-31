@@ -20,7 +20,6 @@ import {
   getTwitchEmbedUrl
 } from '../utils/videoUtils';
 
-// Gera uma faixa de audiência fictícia baseada no canal/programação (entre 100 e 10.542)
 function getViewerBounds(channel) {
   if (!channel) return { min: 100, max: 500, initial: 250 };
   const seedStr = `${channel.id || ''}-${channel.name || ''}-${channel.currentProgram || ''}`;
@@ -30,17 +29,35 @@ function getViewerBounds(channel) {
   }
 
   const absHash = Math.abs(hash);
-  // Base entre 100 e 10.542 dependendo da programação/canal
   const minBound = 100;
   const maxBound = 10542;
-  const range = maxBound - minBound;
-  const initial = minBound + (absHash % (range + 1));
+  const initial = minBound + (absHash % (maxBound - minBound + 1));
 
-  return {
-    min: minBound,
-    max: maxBound,
-    initial
-  };
+  return { min: minBound, max: maxBound, initial };
+}
+
+function buildCandidateUrls(channel) {
+  const rawList = [
+    channel?.url,
+    ...(Array.isArray(channel?.fallbackUrls) ? channel.fallbackUrls : [])
+  ].filter(Boolean);
+
+  const proxyBase = channel?.proxyUrl || import.meta.env?.VITE_CORS_PROXY_URL || '';
+  const candidates = [];
+
+  for (const url of rawList) {
+    if (channel?.useProxy && proxyBase) {
+      candidates.push(`${proxyBase}${encodeURIComponent(url)}`);
+    }
+    candidates.push(url);
+  }
+
+  return [...new Set(candidates)];
+}
+
+function isMixedContent(url) {
+  if (typeof window === 'undefined' || !url) return false;
+  return window.location.protocol === 'https:' && /^http:\/\//i.test(url);
 }
 
 export default function UniversalPlayer({ channel }) {
@@ -51,12 +68,20 @@ export default function UniversalPlayer({ channel }) {
   const [isPlaying, setIsPlaying] = useState(true);
   const [isMuted, setIsMuted] = useState(false);
   const [retryKey, setRetryKey] = useState(0);
+  const [candidateIndex, setCandidateIndex] = useState(0);
+  const [renderMode, setRenderMode] = useState('auto'); // 'auto' | 'native' | 'iframe'
   const [viewers, setViewers] = useState(() => getViewerBounds(channel).initial);
 
   const sourceType = channel ? (channel.type || detectSourceType(channel.url)) : 'unknown';
-  const isEmbed = ['youtube', 'vimeo', 'twitch', 'iframe'].includes(sourceType);
+  const isEmbed = ['youtube', 'vimeo', 'twitch', 'iframe'].includes(sourceType) || renderMode === 'iframe';
+  const candidates = buildCandidateUrls(channel);
+  const activeUrl = candidates[candidateIndex] || channel?.url || '';
 
-  // Atualiza contagem de espectadores fictícios conforme o canal/programação muda
+  useEffect(() => {
+    setCandidateIndex(0);
+    setRenderMode('auto');
+  }, [channel?.id, channel?.url]);
+
   useEffect(() => {
     if (!channel) return;
     const bounds = getViewerBounds(channel);
@@ -64,7 +89,6 @@ export default function UniversalPlayer({ channel }) {
 
     const interval = setInterval(() => {
       setViewers((prev) => {
-        // Variação aleatória suave (-45 a +55) para parecer audiência real ao vivo
         const delta = Math.floor(Math.random() * 101) - 45;
         const next = prev + delta;
         if (next < 100) return 100 + Math.floor(Math.random() * 30);
@@ -77,7 +101,7 @@ export default function UniversalPlayer({ channel }) {
   }, [channel]);
 
   useEffect(() => {
-    if (!channel || !channel.url) return;
+    if (!channel || !activeUrl) return;
     setError(null);
     setLoading(true);
 
@@ -89,21 +113,41 @@ export default function UniversalPlayer({ channel }) {
     const video = videoRef.current;
     if (!video) return;
 
-    // Limpa instância HLS anterior
     if (hlsRef.current) {
       hlsRef.current.destroy();
       hlsRef.current = null;
     }
 
-    if (sourceType === 'hls' && Hls.isSupported()) {
+    const advanceOrFail = (message) => {
+      if (candidateIndex + 1 < candidates.length) {
+        setCandidateIndex((idx) => idx + 1);
+        return;
+      }
+      if (renderMode === 'auto') {
+        setRenderMode('iframe');
+        return;
+      }
+      setError(message);
+      setLoading(false);
+    };
+
+    const mixed = isMixedContent(activeUrl);
+    const shouldTryHls =
+      renderMode !== 'native' &&
+      (sourceType === 'hls' || /\.m3u8($|\?)/i.test(activeUrl));
+
+    if (shouldTryHls && Hls.isSupported()) {
       const hls = new Hls({
         enableWorker: true,
         lowLatencyMode: true,
         backBufferLength: 90,
+        xhrSetup: (xhr) => {
+          xhr.withCredentials = false;
+        }
       });
       hlsRef.current = hls;
 
-      hls.loadSource(channel.url);
+      hls.loadSource(activeUrl);
       hls.attachMedia(video);
 
       hls.on(Hls.Events.MANIFEST_PARSED, () => {
@@ -116,40 +160,40 @@ export default function UniversalPlayer({ channel }) {
       });
 
       hls.on(Hls.Events.ERROR, (_, data) => {
-        if (data.fatal) {
-          switch (data.type) {
-            case Hls.ErrorTypes.NETWORK_ERROR:
-              setError('Não foi possível conectar ao servidor do canal (pode estar offline ou bloqueado por CORS).');
-              setLoading(false);
-              hls.destroy();
-              break;
-            case Hls.ErrorTypes.MEDIA_ERROR:
-              hls.recoverMediaError();
-              break;
-            default:
-              setError('Erro ao reproduzir este fluxo de vídeo. Verifique o link informado.');
-              setLoading(false);
-              hls.destroy();
-              break;
-          }
+        if (!data.fatal) return;
+        if (data.type === Hls.ErrorTypes.MEDIA_ERROR) {
+          hls.recoverMediaError();
+          return;
         }
+        hls.destroy();
+        hlsRef.current = null;
+        advanceOrFail(
+          mixed
+            ? 'Bloqueio de Mixed Content (stream HTTP em página HTTPS) ou CORS. Abra o player em http:// ou use um proxy.'
+            : 'Falha de rede/CORS ao carregar o stream HLS.'
+        );
       });
-    } else if (sourceType === 'hls' && video.canPlayType('application/vnd.apple.mpegurl')) {
-      video.src = channel.url;
-      video.addEventListener('loadedmetadata', () => {
+    } else if (shouldTryHls && video.canPlayType('application/vnd.apple.mpegurl')) {
+      video.removeAttribute('crossorigin');
+      video.src = activeUrl;
+      video.onloadedmetadata = () => {
         setLoading(false);
         video.play().catch(() => {});
-      });
+      };
+      video.onerror = () => advanceOrFail('Falha ao reproduzir HLS nativo.');
     } else {
-      // MP4, WebM, OGG direto
-      video.src = channel.url;
+      video.removeAttribute('crossorigin');
+      video.src = activeUrl;
       video.onloadeddata = () => {
         setLoading(false);
         video.play().catch(() => {});
       };
       video.onerror = () => {
-        setError('Formato não suportado ou link indisponível no momento.');
-        setLoading(false);
+        advanceOrFail(
+          mixed
+            ? 'Stream HTTP bloqueado por Mixed Content no HTTPS. Teste em protocolo http:// ou via proxy.'
+            : 'Formato não suportado, bloqueado por CORS ou link indisponível.'
+        );
       };
     }
 
@@ -159,7 +203,7 @@ export default function UniversalPlayer({ channel }) {
         hlsRef.current = null;
       }
     };
-  }, [channel, sourceType, isEmbed, retryKey]);
+  }, [channel, activeUrl, candidateIndex, renderMode, sourceType, isEmbed, retryKey]);
 
   const togglePlay = () => {
     const v = videoRef.current;
@@ -191,17 +235,18 @@ export default function UniversalPlayer({ channel }) {
   };
 
   const renderEmbed = () => {
-    let embedUrl = channel.url;
+    let embedUrl = activeUrl;
     if (sourceType === 'youtube') embedUrl = getYouTubeEmbedUrl(channel.url);
     else if (sourceType === 'vimeo') embedUrl = getVimeoEmbedUrl(channel.url);
     else if (sourceType === 'twitch') embedUrl = getTwitchEmbedUrl(channel.url);
 
     return (
       <iframe
-        key={channel.url + retryKey}
+        key={embedUrl + retryKey}
         src={embedUrl}
         title={channel.name}
         className="w-full h-full border-0"
+        referrerPolicy="no-referrer-when-downgrade"
         allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; fullscreen"
         allowFullScreen
       />
@@ -222,7 +267,6 @@ export default function UniversalPlayer({ channel }) {
       id="brasilplay-player-container"
       className="relative aspect-video w-full rounded-2xl overflow-hidden bg-black border border-white/10 shadow-2xl shadow-black/60 group"
     >
-      {/* Badge Ao Vivo + Qualidade + Espectadores */}
       <div className="absolute top-4 left-4 z-20 flex flex-wrap items-center gap-2 pointer-events-none">
         <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-red-600/90 backdrop-blur-md text-white text-xs font-bold tracking-wider shadow-lg">
           <span className="w-2 h-2 rounded-full bg-white live-dot" />
@@ -237,11 +281,10 @@ export default function UniversalPlayer({ channel }) {
           {channel.quality || 'HD'}
         </span>
         <span className="hidden sm:inline-block px-2.5 py-1 rounded-full bg-black/65 backdrop-blur-md border border-white/15 text-slate-200 text-xs font-medium uppercase">
-          {sourceType}
+          {renderMode === 'iframe' ? 'iframe' : sourceType}
         </span>
       </div>
 
-      {/* Área do Vídeo */}
       {isEmbed ? (
         renderEmbed()
       ) : (
@@ -256,7 +299,6 @@ export default function UniversalPlayer({ channel }) {
         />
       )}
 
-      {/* Loading Overlay */}
       {loading && !error && (
         <div className="absolute inset-0 z-10 flex flex-col items-center justify-center bg-black/70 backdrop-blur-sm">
           <Loader2 className="w-10 h-10 text-brand-green animate-spin mb-3" />
@@ -264,7 +306,6 @@ export default function UniversalPlayer({ channel }) {
         </div>
       )}
 
-      {/* Error Overlay */}
       {error && (
         <div className="absolute inset-0 z-20 flex flex-col items-center justify-center bg-[#080B11]/95 p-6 text-center">
           <AlertCircle className="w-12 h-12 text-amber-400 mb-3" />
@@ -272,7 +313,11 @@ export default function UniversalPlayer({ channel }) {
           <p className="text-sm text-slate-400 max-w-md mb-5">{error}</p>
           <div className="flex flex-wrap items-center justify-center gap-3">
             <button
-              onClick={() => setRetryKey((k) => k + 1)}
+              onClick={() => {
+                setCandidateIndex(0);
+                setRenderMode('auto');
+                setRetryKey((k) => k + 1);
+              }}
               className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-brand-green text-black font-bold text-sm hover:brightness-110 transition"
             >
               <RefreshCw className="w-4 h-4" />
@@ -291,7 +336,6 @@ export default function UniversalPlayer({ channel }) {
         </div>
       )}
 
-      {/* Controles Inferiores (apenas para HLS/MP4) */}
       {!isEmbed && !error && (
         <div className="absolute bottom-0 inset-x-0 z-20 bg-gradient-to-t from-black/90 via-black/40 to-transparent px-4 py-3.5 flex items-center justify-between opacity-0 group-hover:opacity-100 transition-opacity duration-300">
           <div className="flex items-center gap-3">
